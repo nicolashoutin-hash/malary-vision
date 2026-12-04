@@ -180,7 +180,7 @@ body{font-family:'DM Sans',sans-serif;background:var(--bg);color:var(--text);dis
           <button class="scope-tab" id="scope-all" onclick="setScope('all')">Tous les clients</button>
         </div>
         <button class="btn" onclick="openProspectModal()" style="margin-right:8px;">+ Nouveau prospect (contrat)</button>
-        <button class="btn btn-or" onclick="openCreateModal()">+ Nouveau client</button>
+        <button class="btn" onclick="openCreateModal()" title="Réservé aux comptes démo/historiques : exempté de contrat">+ Compte démo/historique</button>
       </div>
       <div class="global-kpis">
         <div class="kpi-card" style="--accent:var(--green)"><div class="kpi-label">Clients actifs</div><div class="kpi-value" id="kpi-clients">—</div><div class="kpi-sub" id="kpi-clients-sub">—</div></div>
@@ -254,10 +254,11 @@ body{font-family:'DM Sans',sans-serif;background:var(--bg);color:var(--text);dis
 <div class="modal-overlay" id="create-modal">
   <div class="modal-box">
     <div class="modal-hdr">
-      <div class="modal-title">Nouveau client</div>
+      <div class="modal-title">Compte démo / historique (exempt de contrat)</div>
       <button class="modal-close" onclick="closeCreateModal()">✕</button>
     </div>
     <div class="modal-body">
+      <p style="font-size:11px;color:var(--amber);margin:0 0 12px;">⚠ Réservé aux comptes de démonstration et aux comptes historiques autorisés : ce client sera <b>exempté de contrat</b> (exemption auditée). Pour un <b>nouveau client commercial</b>, utilisez « + Nouveau prospect (contrat) ».</p>
       <div class="form-row">
         <div class="form-group full">
           <label class="form-label">Nom du client *</label>
@@ -1125,10 +1126,16 @@ window.createClient = async function () {
       status: 'active',
       adminEmail: email,
       adminUid: '', // filled after auth creation
+      // Création directe = compte DÉMO/HISTORIQUE explicitement exempté de contrat.
+      // Le serveur n'active sans contrat signé QUE si ce flag est présent (audité).
+      contractExempt: true,
+      exemptReason: 'demo_historique_manuel',
+      exemptBy: visionAuth.currentUser?.uid || null,
+      exemptAt: now,
       createdAt: now,
       updatedAt: now
     });
-    steps.push('✓ clients/' + clientId + ' créé dans malary-identite');
+    steps.push('✓ clients/' + clientId + ' créé (démo/historique, exempt de contrat) dans malary-identite');
 
     // ── Étape 3 : créer subscription ──────────────────────────────────────
     btn.textContent = '3/6 — Création abonnement…';
