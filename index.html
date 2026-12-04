@@ -179,6 +179,7 @@ body{font-family:'DM Sans',sans-serif;background:var(--bg);color:var(--text);dis
           <button class="scope-tab active" id="scope-product" onclick="setScope('product')">Clients de ce produit</button>
           <button class="scope-tab" id="scope-all" onclick="setScope('all')">Tous les clients</button>
         </div>
+        <button class="btn" onclick="openProspectModal()" style="margin-right:8px;">+ Nouveau prospect (contrat)</button>
         <button class="btn btn-or" onclick="openCreateModal()">+ Nouveau client</button>
       </div>
       <div class="global-kpis">
@@ -224,6 +225,16 @@ body{font-family:'DM Sans',sans-serif;background:var(--bg);color:var(--text);dis
           <div class="detail-card-title">Accès admin client</div>
         </div>
         <div style="padding:14px;font-size:12px;font-family:DM Mono,monospace;color:var(--text2);" id="d-admin-info">—</div>
+      </div>
+      <!-- Contractualisation (parcours commercial) -->
+      <div class="detail-card">
+        <div class="detail-card-header">
+          <div class="detail-card-title">Contractualisation &amp; activation</div>
+          <button class="btn" onclick="refreshOnboarding()" id="onb-refresh-btn" style="font-size:11px;">↻ Actualiser</button>
+        </div>
+        <div style="padding:14px;" id="d-contract-panel">
+          <div style="color:var(--text3);font-size:12px;font-family:'DM Sans',sans-serif;">—</div>
+        </div>
       </div>
     </div>
 
@@ -301,6 +312,61 @@ body{font-family:'DM Sans',sans-serif;background:var(--bg);color:var(--text);dis
   </div>
 </div>
 
+<!-- MODAL NOUVEAU PROSPECT (parcours commercial : contrat → signature → activation) -->
+<div class="modal-overlay" id="prospect-modal">
+  <div class="modal-box" style="width:560px;">
+    <div class="modal-hdr">
+      <div class="modal-title">Nouveau prospect — parcours commercial</div>
+      <button class="modal-close" onclick="closeProspectModal()">✕</button>
+    </div>
+    <div class="modal-body">
+      <p style="font-size:11px;color:var(--text3);margin:0 0 12px;">Crée un prospect pour <b id="pr-product-label">—</b>. Aucun accès n'est provisionné : l'activation a lieu après signature du contrat.</p>
+      <p style="font-size:11px;color:var(--text3);margin:8px 0 4px;">Identité légale</p>
+      <div class="form-row">
+        <div class="form-group full"><label class="form-label">Raison sociale *</label><input class="form-input" id="pr-nom" type="text" placeholder="ex: Mairie de Neydens"></div>
+      </div>
+      <div class="form-row">
+        <div class="form-group"><label class="form-label">SIRET</label><input class="form-input" id="pr-siret" type="text" placeholder="14 chiffres"></div>
+        <div class="form-group"><label class="form-label">Établissements</label><input class="form-input" id="pr-etabs" type="number" min="1" value="1"></div>
+      </div>
+      <div class="form-row">
+        <div class="form-group full"><label class="form-label">Adresse</label><input class="form-input" id="pr-adresse" type="text" placeholder="Adresse postale"></div>
+      </div>
+      <p style="font-size:11px;color:var(--text3);margin:8px 0 4px;">Signataire habilité</p>
+      <div class="form-row">
+        <div class="form-group"><label class="form-label">Nom *</label><input class="form-input" id="pr-signer-nom" type="text" placeholder="ex: Jean Dupont"></div>
+        <div class="form-group"><label class="form-label">Fonction</label><input class="form-input" id="pr-signer-fonction" type="text" placeholder="ex: Maire"></div>
+      </div>
+      <div class="form-row">
+        <div class="form-group full"><label class="form-label">Email signataire *</label><input class="form-input" id="pr-signer-email" type="email" placeholder="signataire@…"></div>
+      </div>
+      <p style="font-size:11px;color:var(--text3);margin:8px 0 4px;">Administrateur (accès DashboardManager)</p>
+      <div class="form-row">
+        <div class="form-group"><label class="form-label">Nom admin *</label><input class="form-input" id="pr-admin-nom" type="text" placeholder="ex: Marie Martin"></div>
+        <div class="form-group"><label class="form-label">Email admin *</label><input class="form-input" id="pr-admin-email" type="email" placeholder="admin@…"></div>
+      </div>
+      <div class="form-hint" style="margin:0 0 8px;">Aucun mot de passe : l'admin définira le sien via un lien sécurisé (invitation sans mot de passe).</div>
+      <p style="font-size:11px;color:var(--text3);margin:8px 0 4px;">Abonnement</p>
+      <div class="form-row">
+        <div class="form-group"><label class="form-label">Licences *</label><input class="form-input" id="pr-seats" type="number" min="1" value="5" oninput="updateProspectTarif()"></div>
+        <div class="form-group"><label class="form-label">Tarif (grille)</label><div class="form-input" id="pr-tarif" style="display:flex;align-items:center;color:var(--text2);">—</div></div>
+      </div>
+      <div class="form-row" id="pr-custom-row" style="display:none;">
+        <div class="form-group full"><label class="form-label">Tarif mensuel négocié HT (26+ licences)</label><input class="form-input" id="pr-custom-price" type="number" min="0" step="1" placeholder="€ HT/mois" oninput="updateProspectTarif()"></div>
+      </div>
+      <div class="form-row">
+        <div class="form-group"><label class="form-label">Date de démarrage</label><input class="form-input" id="pr-start" type="date"></div>
+        <div class="form-group"><label class="form-label">Modalités de paiement</label><input class="form-input" id="pr-payment" type="text" placeholder="Virement / prélèvement mensuel"></div>
+      </div>
+      <div style="display:flex;gap:8px;margin-top:12px;">
+        <button class="btn btn-or" id="pr-create-btn" onclick="createProspect()" style="flex:1;">Créer le prospect</button>
+        <button class="btn btn-red" onclick="closeProspectModal()">Annuler</button>
+      </div>
+      <div id="prospect-result"></div>
+    </div>
+  </div>
+</div>
+
 <!-- MODAL MODIFIER QUOTA -->
 <div class="modal-overlay" id="modify-quota-modal">
   <div class="modal-box" style="width:400px;">
@@ -340,12 +406,12 @@ body{font-family:'DM Sans',sans-serif;background:var(--bg);color:var(--text);dis
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
 import {
   getFirestore, collection, doc, getDoc, setDoc, updateDoc,
-  onSnapshot, query, collectionGroup, where, serverTimestamp
+  onSnapshot, query, collectionGroup, where, serverTimestamp, connectFirestoreEmulator
 } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
 import {
-  getAuth, signInWithEmailAndPassword, signOut
+  getAuth, signInWithEmailAndPassword, signOut, connectAuthEmulator
 } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
-import { getFunctions, httpsCallable } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-functions.js';
+import { getFunctions, httpsCallable, connectFunctionsEmulator } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-functions.js';
 
 // ── Control plane — malary-identite ────────────────────────────────────────
 const VISION_CONFIG = {
@@ -465,8 +531,24 @@ let currentScope = (urlParams.get('scope') === 'all') ? 'all' : 'product';
 const visionApp = initializeApp(VISION_CONFIG, 'vision-core');
 const visionAuth = getAuth(visionApp);
 const visionDb = getFirestore(visionApp);
-// provisionClientAdmin + updateEntitlement sont des Cloud Functions malary-identite
+// provisionClientAdmin + updateEntitlement + parcours commercial = Cloud Functions malary-identite
 const visionFunctions = getFunctions(visionApp, 'europe-west1');
+
+// ── Recette isolée : branchement émulateurs (clients fictifs) ─────────────────
+// Activé par ?emulator=1 (ou localhost). AUCUN effet en production.
+const USE_EMULATOR = urlParams.get('emulator') === '1' ||
+  ['localhost', '127.0.0.1'].includes(location.hostname);
+if (USE_EMULATOR) {
+  try {
+    connectFirestoreEmulator(visionDb, '127.0.0.1', 8080);
+    connectAuthEmulator(visionAuth, 'http://127.0.0.1:9099', { disableWarnings: true });
+    connectFunctionsEmulator(visionFunctions, '127.0.0.1', 5001);
+    console.info('[Vision] Émulateurs branchés (recette isolée).');
+  } catch (e) { console.warn('[Vision] Émulateurs non branchés :', e.message); }
+}
+
+// Raccourcis callables du parcours commercial.
+const cf = (name) => httpsCallable(visionFunctions, name);
 
 // ── State ───────────────────────────────────────────────────────────────────
 let allClients = [];
@@ -789,8 +871,145 @@ function renderDetail() {
 
   // Admin info
   document.getElementById('d-admin-info').innerHTML =
-    `Email : <b>${c.adminEmail || '—'}</b><br>UID produit : ${c.adminUid || '<span style="color:var(--amber)">En attente de provisioning</span>'}`;
+    `Email : <b>${c.adminEmail || c.admin?.email || '—'}</b><br>UID produit : ${c.adminUid || '<span style="color:var(--amber)">En attente de provisioning</span>'}`;
+
+  renderContractualisation(c);
 }
+
+// ── Parcours commercial (Contractualisation & activation) ───────────────────────
+const ONB_STEPS = [
+  ['prospect', 'Prospect'], ['contract_generated', 'Contrat généré'],
+  ['contract_sent', 'Envoyé en signature'], ['contract_signed', 'Signé'],
+  ['activated', 'Activé'], ['welcomed', 'Invitation envoyée'], ['billing_active', 'Facturation active'],
+];
+const escH = v => String(v ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+
+function renderContractualisation(c) {
+  const el = document.getElementById('d-contract-panel');
+  if (!el) return;
+  const st = c.onboardingStatus || 'prospect';
+  const idx = ONB_STEPS.findIndex(s => s[0] === st);
+  const ct = c.contract || {};
+  const steps = ONB_STEPS.map((s, i) => {
+    const done = i <= idx;
+    return `<span style="display:inline-block;padding:3px 9px;margin:2px;border-radius:99px;font-size:10px;font-family:'DM Sans',sans-serif;
+      background:${done ? 'var(--or)' : 'transparent'};color:${done ? '#07080a' : 'var(--text3)'};border:1px solid ${done ? 'var(--or)' : 'var(--border2)'};">${s[1]}</span>`;
+  }).join('');
+
+  // Boutons d'action selon l'état courant (gating côté serveur de toute façon).
+  const can = (min) => ONB_STEPS.findIndex(s => s[0] === min) <= idx;
+  const btns = [];
+  if (!can('contract_generated')) btns.push(`<button class="btn btn-or" onclick="obAction('gen')">1 · Générer le contrat</button>`);
+  if (can('contract_generated') && !can('contract_sent')) btns.push(`<button class="btn btn-or" onclick="obAction('send')">2 · Envoyer en signature</button>`);
+  if (can('contract_sent') && !can('contract_signed')) btns.push(`<span style="font-size:11px;color:var(--amber);font-family:'DM Sans',sans-serif;">En attente de signature du client…</span>`);
+  if (can('activated') && !can('welcomed')) btns.push(`<button class="btn btn-or" onclick="obAction('invite')">Renvoyer l'invitation</button>`);
+  if (can('activated') && !can('billing_active')) btns.push(`<button class="btn btn-green" onclick="obAction('billing')">Démarrer la facturation</button>`);
+  if (can('activated') && !(c.termination && c.termination.status)) btns.push(`<button class="btn btn-amber" onclick="obAction('terminate')">Résilier…</button>`);
+
+  const contractInfo = ct.contractNumber ? `
+    <div style="font-size:11px;font-family:'DM Mono',monospace;color:var(--text2);margin-top:8px;">
+      Réf : <b>${escH(ct.contractNumber)}</b> · CGV/CGU/RGPD v${escH(ct.cgvVersion || '1.1')} · statut ${escH(ct.status || '—')}<br>
+      SHA-256 : ${escH((ct.sha256 || '').slice(0, 24))}…
+      ${ct.previewUrl ? ` · <a href="${escH(ct.previewUrl)}" target="_blank" rel="noopener" style="color:var(--or)">Aperçu PDF</a>` : ' · archive privée (Storage)'}
+    </div>` : '';
+  const termInfo = c.termination?.effectiveISO ? `<div style="font-size:11px;color:var(--amber);margin-top:6px;font-family:'DM Sans',sans-serif;">Résiliation : effet le <b>${escH(c.termination.effectiveISO)}</b> inclus (${escH(c.termination.status || '')})</div>` : '';
+
+  el.innerHTML = `
+    <div style="margin-bottom:8px;">${steps}</div>
+    ${contractInfo}${termInfo}
+    <div id="onb-invoices" style="margin-top:8px;"></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;">${btns.join('')}</div>
+    <div id="onb-msg" style="margin-top:8px;font-size:11px;font-family:'DM Sans',sans-serif;color:var(--text3);"></div>`;
+  loadOnboardingDetails();
+}
+
+async function loadOnboardingDetails() {
+  if (!currentClientId) return;
+  try {
+    const r = await cf('getOnboardingStatus')({ clientId: currentClientId });
+    const invs = r.data.invoices || [];
+    const box = document.getElementById('onb-invoices');
+    if (box && invs.length) {
+      box.innerHTML = '<div style="font-size:10px;color:var(--text3);font-family:DM Sans,sans-serif;">Factures : ' +
+        invs.map(i => `${escH(i.period)} · ${i.amountTTC}€ TTC <span style="color:${i.paymentState === 'paid' ? 'var(--green)' : 'var(--amber)'}">(${escH(i.paymentState)})</span>`).join(' · ') + '</div>';
+    }
+  } catch (_) { /* statut best-effort */ }
+}
+
+window.refreshOnboarding = function () { const c = allClients.find(x => x.id === currentClientId); if (c) renderContractualisation(c); };
+
+window.obAction = async function (action) {
+  const msg = document.getElementById('onb-msg');
+  const setMsg = (t, col) => { if (msg) { msg.textContent = t; msg.style.color = col || 'var(--text3)'; } };
+  if (!currentClientId) return;
+  try {
+    if (action === 'gen') { setMsg('Génération du contrat…'); const r = await cf('generateContract')({ clientId: currentClientId }); setMsg('Contrat ' + r.data.reference + ' généré (aperçu avant envoi).', 'var(--green)'); }
+    else if (action === 'send') { setMsg('Envoi en signature…'); await cf('sendContractForSignature')({ clientId: currentClientId }); setMsg('Contrat envoyé en signature (e-mail en outbox en recette).', 'var(--green)'); }
+    else if (action === 'invite') { setMsg('Renvoi de l\'invitation…'); await cf('sendClientInvitation')({ clientId: currentClientId, resend: true }); setMsg('Invitation (sans mot de passe) renvoyée.', 'var(--green)'); }
+    else if (action === 'billing') { setMsg('Démarrage de la facturation…'); const r = await cf('startBilling')({ clientId: currentClientId }); setMsg('Facturation démarrée · période ' + r.data.period + '.', 'var(--green)'); }
+    else if (action === 'terminate') {
+      if (!confirm('Confirmer la demande de résiliation ? Effet au dernier jour du mois suivant (Europe/Paris).')) return;
+      setMsg('Enregistrement de la résiliation…'); const r = await cf('requestTermination')({ clientId: currentClientId });
+      setMsg('Résiliation enregistrée · effet le ' + r.data.effectiveISO + ' inclus.', 'var(--amber)');
+    }
+  } catch (e) { setMsg('Erreur : ' + (e.message || e), 'var(--red)'); }
+};
+
+// ── Création de prospect (sans provisioning) ────────────────────────────────────
+window.openProspectModal = function () {
+  document.getElementById('prospect-result').innerHTML = '';
+  ['pr-nom', 'pr-siret', 'pr-adresse', 'pr-signer-nom', 'pr-signer-fonction', 'pr-signer-email', 'pr-admin-nom', 'pr-admin-email', 'pr-custom-price', 'pr-payment'].forEach(id => { const e = document.getElementById(id); if (e) e.value = ''; });
+  document.getElementById('pr-seats').value = 5;
+  document.getElementById('pr-etabs').value = 1;
+  document.getElementById('pr-product-label').textContent = CURRENT_PRODUCT.name;
+  updateProspectTarif();
+  document.getElementById('prospect-modal').classList.add('active');
+};
+window.closeProspectModal = function () { document.getElementById('prospect-modal').classList.remove('active'); };
+window.updateProspectTarif = function () {
+  const t = tierForSeats(document.getElementById('pr-seats').value);
+  const isDevis = t.price == null;
+  document.getElementById('pr-custom-row').style.display = isDevis ? '' : 'none';
+  const custom = document.getElementById('pr-custom-price').value;
+  document.getElementById('pr-tarif').textContent = isDevis
+    ? (t.label + ' · ' + (custom !== '' ? Number(custom) + '€ HT/mois (négocié)' : 'sur devis'))
+    : (t.label + ' · ' + t.price + '€ HT/mois');
+};
+window.createProspect = async function () {
+  const v = id => document.getElementById(id).value.trim();
+  const nom = v('pr-nom'), signerNom = v('pr-signer-nom'), signerEmail = v('pr-signer-email'), adminNom = v('pr-admin-nom'), adminEmail = v('pr-admin-email');
+  const seats = parseInt(document.getElementById('pr-seats').value, 10);
+  if (!nom || !signerNom || !signerEmail || !adminNom || !adminEmail) { toast('Raison sociale, signataire (nom+email) et admin (nom+email) requis', 'var(--red)'); return; }
+  if (!seats || seats < 1) { toast('Nombre de licences invalide', 'var(--red)'); return; }
+  const tierObj = tierForSeats(seats);
+  const customRaw = document.getElementById('pr-custom-price').value.trim();
+  const customMonthlyPrice = (tierObj.price == null && customRaw !== '') ? Number(customRaw) : null;
+
+  const btn = document.getElementById('pr-create-btn'); btn.disabled = true; btn.textContent = 'Création…';
+  try {
+    let base = slugify(nom), suffix = 0, clientId = null;
+    while (true) { const cand = suffix === 0 ? base : base + '-' + suffix; const snap = await getDoc(doc(visionDb, 'clients', cand)); if (!snap.exists()) { clientId = cand; break; } suffix++; }
+    const now = serverTimestamp();
+    await setDoc(doc(visionDb, 'clients', clientId), {
+      name: nom, legalName: nom, slug: clientId, siret: v('pr-siret'), address: v('pr-adresse'),
+      signer: { name: signerNom, title: v('pr-signer-fonction'), email: signerEmail },
+      admin: { name: adminNom, email: adminEmail }, adminEmail,
+      product: CURRENT_PRODUCT.key, establishments: parseInt(document.getElementById('pr-etabs').value, 10) || 1,
+      startDate: document.getElementById('pr-start').value || null, paymentTerms: v('pr-payment') || null,
+      status: 'prospect', onboardingStatus: 'prospect', createdAt: now, updatedAt: now,
+    });
+    await setDoc(doc(visionDb, 'clients', clientId, 'subscriptions', CURRENT_PRODUCT.key), {
+      product: CURRENT_PRODUCT.key, productProjectId: CURRENT_PRODUCT.projectId,
+      plan: tierObj.code, seatsAllocated: seats, seatsUsed: 0,
+      ...(customMonthlyPrice != null ? { customMonthlyPrice } : {}),
+      status: 'pending', createdAt: now, updatedAt: now,
+    });
+    toast('Prospect « ' + nom + ' » créé — générez le contrat depuis sa fiche', 'var(--green)');
+    closeProspectModal();
+    openClientDetail(clientId);
+  } catch (e) { toast('Erreur : ' + e.message, 'var(--red)'); }
+  finally { btn.disabled = false; btn.textContent = 'Créer le prospect'; }
+};
 
 // ── Toggle statut client ──────────────────────────────────────────────────────
 window.toggleStatutClient = async function () {
