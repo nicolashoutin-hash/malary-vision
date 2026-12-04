@@ -288,8 +288,8 @@ body{font-family:'DM Sans',sans-serif;background:var(--bg);color:var(--text);dis
       <div class="form-row">
         <div class="form-group full">
           <label class="form-label">Mot de passe initial *</label>
-          <input class="form-input" id="cli-password" type="text" placeholder="Min. 8 caractères">
-          <div class="form-hint">À communiquer au client. Il pourra le changer à la première connexion.</div>
+          <input class="form-input" id="cli-password" type="password" placeholder="Min. 8 caractères">
+          <div class="form-hint">Mot de passe initial interne. Ne pas inclure dans le message de bienvenue.</div>
         </div>
       </div>
       <div style="display:flex;gap:8px;margin-top:12px;">
@@ -860,6 +860,7 @@ window.closeCreateModal = function () {
 };
 
 window.createClient = async function () {
+  const product = CURRENT_PRODUCT;
   const nom = document.getElementById('cli-nom').value.trim();
   const seatsAllocated = parseInt(document.getElementById('cli-seats').value, 10);
   const tierObj = tierForSeats(seatsAllocated);
@@ -914,10 +915,10 @@ window.createClient = async function () {
     // ── Étape 3 : créer subscription ──────────────────────────────────────
     btn.textContent = '3/6 — Création abonnement…';
     await setDoc(
-      doc(visionDb, 'clients', clientId, 'subscriptions', CURRENT_PRODUCT.key),
+      doc(visionDb, 'clients', clientId, 'subscriptions', product.key),
       {
-        product: CURRENT_PRODUCT.key,
-        productProjectId: CURRENT_PRODUCT.projectId,
+        product: product.key,
+        productProjectId: product.projectId,
         plan: tier,
         seatsAllocated,
         seatsUsed: 0,
@@ -928,7 +929,7 @@ window.createClient = async function () {
         updatedAt: now
       }
     );
-    steps.push('✓ subscription ' + CURRENT_PRODUCT.key + ' · ' + tier + ' · ' + seatsAllocated + ' sièges');
+    steps.push('✓ subscription ' + product.key + ' · ' + tier + ' · ' + seatsAllocated + ' sièges');
 
     // ── Étapes 4-6 : provisionClientAdmin — Cloud Function malary-identite ──
     // Admin SDK côté serveur : bypasse les règles Firestore des projets produit.
@@ -938,8 +939,8 @@ window.createClient = async function () {
     const provisionCF = httpsCallable(visionFunctions, 'provisionClientAdmin');
     const provisionResult = await provisionCF({
       clientId,
-      product: CURRENT_PRODUCT.key,
-      productProjectId: CURRENT_PRODUCT.projectId,
+      product: product.key,
+      productProjectId: product.projectId,
       adminEmail: email,
       adminPassword: password,
       adminDisplayName: adminName,
@@ -950,22 +951,30 @@ window.createClient = async function () {
     const authReused = provisionResult.data.authReused;
     const mirrorError = provisionResult.data.mirrorError;
 
-    steps.push('✓ Auth ' + (authReused ? 'réutilisé' : 'créé') + ' dans ' + CURRENT_PRODUCT.projectId +
+    steps.push('✓ Auth ' + (authReused ? 'réutilisé' : 'créé') + ' dans ' + product.projectId +
                ' (uid: ' + adminUid.slice(0, 8) + '…)');
-    steps.push('✓ users/' + adminUid.slice(0, 8) + '… créé dans ' + CURRENT_PRODUCT.projectId);
+    steps.push('✓ users/' + adminUid.slice(0, 8) + '… créé dans ' + product.projectId);
     if (mirrorError) {
       steps.push('⚠ entitlements/' + clientId + ' : synchronisation miroir à relancer (updateEntitlement)');
     } else {
-      steps.push('✓ entitlements/' + clientId + ' créé dans ' + CURRENT_PRODUCT.projectId);
+      steps.push('✓ entitlements/' + clientId + ' créé dans ' + product.projectId);
     }
 
-    toast('Client "' + nom + '" provisionné avec succès', 'var(--green)');
-    document.getElementById('create-result').innerHTML = buildProvisioningResult(nom, clientId, email, password, adminUid, tier, seatsAllocated, steps);
+    toast(mirrorError ? 'Client créé — licences à synchroniser avant invitation' : 'Client "' + nom + '" provisionné avec succès', mirrorError ? 'var(--amber)' : 'var(--green)');
+    document.getElementById('create-result').innerHTML = buildProvisioningResult(nom, clientId, email, adminUid, tier, seatsAllocated, steps, product, mirrorError, authReused);
+    document.getElementById('cli-password').value = '';
+    if (!mirrorError) {
+      const invitation = document.getElementById('client-invitation');
+      document.getElementById('copy-client-invitation').addEventListener('click', async () => {
+        try { await navigator.clipboard.writeText(invitation.value); toast('Message copié', 'var(--green)'); }
+        catch (_) { invitation.focus(); invitation.select(); toast('Sélectionnez puis copiez le message', 'var(--amber)'); }
+      });
+    }
 
   } catch (e) {
     // Rollback warning
     const errMsg = e.code === 'auth/email-already-exists'
-      ? 'Ce compte email existe déjà dans ' + CURRENT_PRODUCT.key + '.'
+      ? 'Ce compte email existe déjà dans ' + product.key + '.'
       : e.message;
     toast('Erreur : ' + errMsg, 'var(--red)');
     // Mark client as provisioning_incomplete if it was created
@@ -987,18 +996,42 @@ window.createClient = async function () {
   btn.textContent = 'Créer le client et provisionner l\'accès';
 };
 
-function buildProvisioningResult(nom, clientId, email, password, adminUid, tier, seats, steps) {
+function buildProvisioningResult(nom, clientId, email, adminUid, tier, seats, steps, product, mirrorError, authReused) {
+  const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+  const keys = {flowcity:'City',flowalert:'Alert',flowsite:'Site',flowsafe:'Safe',flowschool:'School',flowhotel:'Hotel'};
+  const label = keys[product.key];
+  const url = 'https://malary.eu/connexion/?produit=' + label.toLowerCase();
+  const instructions = authReused ? 'Utilisez votre mot de passe existant ou la fonction Mot de passe oublié.' : 'Pour définir votre mot de passe, utilisez la fonction Mot de passe oublié sur la page de connexion. Si nécessaire, contactez notre assistance.';
+  const message = [
+    'Objet : Bienvenue chez MALARY — votre espace ' + label,
+    '',
+    'Bonjour,',
+    '',
+    'Votre espace MALARY ' + label + ' pour ' + nom + ' est créé.',
+    'Accès administrateur : ' + url,
+    'Identifiant : ' + email,
+    instructions,
+    '',
+    'Depuis votre DashboardManager, ouvrez Licences & Utilisateurs pour créer les comptes de vos collaborateurs. Ils pourront ensuite se connecter à leur application MALARY ' + label + ' et transmettre leurs signalements terrain.',
+    '',
+    'Besoin d’aide ? contact@malary.eu',
+    'Bien cordialement,',
+    'L’équipe MALARY'
+  ].join('\n');
   return `<div class="result-box">
-    <div class="result-title">✓ Client "${nom}" provisionné</div>
-    <div class="result-row">Client ID : <b>${clientId}</b></div>
-    <div class="result-row">Produit : <b>${CURRENT_PRODUCT.name}</b> · ${tier} · ${seats} sièges</div>
-    <div class="result-row" style="margin-top:8px;">Email admin : <b>${email}</b></div>
-    <div class="result-row">Mot de passe : <b style="font-family:DM Mono,monospace">${password}</b></div>
-    <div class="result-row">UID admin : ${adminUid.slice(0, 12)}…</div>
-    <div style="margin-top:10px;border-top:1px solid var(--border);padding-top:8px;font-size:10px;color:var(--text3);">
-      ${steps.map(s => '<div>' + s + '</div>').join('')}
-    </div>
-    <div style="margin-top:8px;font-size:10px;color:var(--amber);">⚠ Communiquer les identifiants au client de manière sécurisée.</div>
+    <div class="result-title">${mirrorError ? '⚠ Provisionnement à compléter' : '✓ Client provisionné'} : ${esc(nom)}</div>
+    <div class="result-row">Client ID : <b>${esc(clientId)}</b></div>
+    <div class="result-row">Produit : <b>MALARY ${esc(label)}</b> · ${esc(tier)} · ${esc(seats)} licences</div>
+    <div class="result-row">Email admin : <b>${esc(email)}</b></div>
+    <div class="result-row">UID admin : ${esc(adminUid.slice(0, 12))}…</div>
+    <div style="margin-top:10px;font-size:10px;color:var(--text3);">${steps.map(s => '<div>' + esc(s) + '</div>').join('')}</div>
+    ${mirrorError ? '<p style="color:var(--amber)">Ne pas transmettre l’accès avant synchronisation des licences.</p>' : `
+      <p><a href="${esc(url)}" target="_blank" rel="noopener noreferrer" style="color:var(--or)">Ouvrir l’espace client MALARY</a></p>
+      <label for="client-invitation">Message de bienvenue (à vérifier avant envoi)</label>
+      <textarea id="client-invitation" class="form-input" rows="12" readonly>${esc(message)}</textarea>
+      <button class="btn btn-or" id="copy-client-invitation" type="button">Copier le message de bienvenue</button>
+      <p style="font-size:10px;color:var(--amber)">Aucun mot de passe inclus. Vérifier la réception des emails de réinitialisation sur le projet produit avant transmission.</p>
+    `}
   </div>`;
 }
 
