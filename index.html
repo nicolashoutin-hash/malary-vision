@@ -902,7 +902,7 @@ function renderContractualisation(c) {
   const btns = [];
   if (!can('contract_generated')) btns.push(`<button class="btn btn-or" onclick="obAction('gen')">1 · Générer le contrat</button>`);
   if (can('contract_generated') && !can('contract_sent')) btns.push(`<button class="btn btn-or" onclick="obAction('send')">2 · Envoyer en signature</button>`);
-  if (can('contract_sent') && !can('contract_signed')) btns.push(`<span style="font-size:11px;color:var(--amber);font-family:'DM Sans',sans-serif;">En attente de signature du client…</span>`);
+  if (can('contract_sent') && !can('contract_signed')) { btns.push(`<span style="font-size:11px;color:var(--amber);font-family:'DM Sans',sans-serif;">En attente de signature du client…</span>`); btns.push(`<button class="btn btn-or" onclick="obAction('sync')">Vérifier la signature</button>`); }
   if (can('activated') && !can('welcomed')) btns.push(`<button class="btn btn-or" onclick="obAction('invite')">Renvoyer l'invitation</button>`);
   if (can('activated') && !can('billing_active')) btns.push(`<button class="btn btn-green" onclick="obAction('billing')">Démarrer la facturation</button>`);
   if (can('activated') && !(c.termination && c.termination.status)) btns.push(`<button class="btn btn-amber" onclick="obAction('terminate')">Résilier…</button>`);
@@ -918,10 +918,53 @@ function renderContractualisation(c) {
   el.innerHTML = `
     <div style="margin-bottom:8px;">${steps}</div>
     ${contractInfo}${termInfo}
+    <div id="onb-docs" style="margin-top:10px;"></div>
     <div id="onb-invoices" style="margin-top:8px;"></div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;">${btns.join('')}</div>
     <div id="onb-msg" style="margin-top:8px;font-size:11px;font-family:'DM Sans',sans-serif;color:var(--text3);"></div>`;
   loadOnboardingDetails();
+  if (ct.contractNumber) loadContractDocuments();
+}
+
+// Documents du contrat : PDF signé (définitif) + original + preuve, les DEUX
+// empreintes SHA-256 (original vs signé), et l'état des signataires.
+// Téléchargement via l'endpoint de streaming authentifié (voir openContractDoc).
+async function loadContractDocuments() {
+  const box = document.getElementById('onb-docs');
+  if (!box || !currentClientId) return;
+  try {
+    const r = await cf('getContractDocuments')({ clientId: currentClientId });
+    const d = r.data || {};
+    const btn = (type, label, col, avail) => avail
+      ? `<button onclick="openContractDoc('${type}')" style="background:none;border:1px solid ${col||'var(--or)'};color:${col||'var(--or)'};border-radius:6px;padding:4px 11px;font-size:11px;font-family:'DM Sans',sans-serif;cursor:pointer;">${label}</button>`
+      : `<span style="color:var(--text3);font-size:11px;font-family:'DM Sans',sans-serif;">${label} (indisponible)</span>`;
+    const dl = [];
+    dl.push(btn('signed', '⬇ Contrat SIGNÉ (définitif)', 'var(--green)', d.signed?.available));
+    dl.push(btn('original', '⬇ Contrat original', null, d.original?.available));
+    dl.push(btn('proof', '⬇ Dossier de preuve', null, d.proof?.available));
+    const hashes = `
+      <div style="font-size:10px;font-family:'DM Mono',monospace;color:var(--text3);margin-top:6px;line-height:1.5;">
+        SHA-256 original : ${escH((d.original?.sha256 || '—')).slice(0,32)}${d.original?.sha256 ? '…' : ''}<br>
+        SHA-256 signé&nbsp;&nbsp;&nbsp;: ${d.signed?.sha256 ? escH(d.signed.sha256.slice(0,32)) + '…' : '— (en attente de signature)'}
+      </div>`;
+    const sg = (d.signers || []).map(s => {
+      const dt = s.signedAt ? new Date(s.signedAt).toLocaleString('fr-FR') : '—';
+      const col = s.status === 'signed' ? 'var(--green)' : 'var(--amber)';
+      return `<tr>
+        <td style="padding:2px 10px 2px 0;">${escH(s.role === 'malary' ? 'MALARY' : s.name || '—')}</td>
+        <td style="padding:2px 10px 2px 0;color:var(--text2);">${escH(s.title || '—')}</td>
+        <td style="padding:2px 10px 2px 0;color:${col};">${escH(s.status || '—')}</td>
+        <td style="padding:2px 0;color:var(--text2);">${escH(dt)}</td>
+      </tr>`;
+    }).join('');
+    const signersTable = sg ? `
+      <table style="font-size:10.5px;font-family:'DM Sans',sans-serif;margin-top:8px;border-collapse:collapse;">
+        <tr style="color:var(--text3);text-transform:uppercase;font-size:9px;letter-spacing:.04em;">
+          <td style="padding-right:10px;">Partie</td><td style="padding-right:10px;">Qualité</td><td style="padding-right:10px;">Signature</td><td>Date de signature</td>
+        </tr>${sg}
+      </table>` : '';
+    box.innerHTML = `<div style="display:flex;gap:14px;flex-wrap:wrap;">${dl.join('')}</div>${hashes}${signersTable}`;
+  } catch (_) { box.innerHTML = ''; }
 }
 
 async function loadOnboardingDetails() {
@@ -937,6 +980,24 @@ async function loadOnboardingDetails() {
   } catch (_) { /* statut best-effort */ }
 }
 
+// Consultation/téléchargement d'un document contractuel via l'endpoint de
+// streaming authentifié (jeton Firebase de l'admin ; isolation + intégrité côté serveur).
+const DOC_ENDPOINT = 'https://europe-west1-malary-identite.cloudfunctions.net/contractDocument';
+window.openContractDoc = async function (type) {
+  const msg = document.getElementById('onb-msg');
+  const setMsg = (t, col) => { if (msg) { msg.textContent = t; msg.style.color = col || 'var(--text3)'; } };
+  try {
+    setMsg('Ouverture du document…');
+    const tok = await visionAuth.currentUser.getIdToken();
+    const r = await fetch(`${DOC_ENDPOINT}?clientId=${encodeURIComponent(currentClientId)}&type=${encodeURIComponent(type)}`, { headers: { Authorization: 'Bearer ' + tok } });
+    if (!r.ok) { let e = {}; try { e = await r.json(); } catch (_) {} setMsg('Document indisponible : ' + (e.error || ('HTTP ' + r.status)), 'var(--red)'); return; }
+    const url = URL.createObjectURL(await r.blob());
+    window.open(url, '_blank', 'noopener');
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    setMsg('Document ouvert dans un nouvel onglet.', 'var(--green)');
+  } catch (e) { setMsg('Erreur : ' + (e.message || e), 'var(--red)'); }
+};
+
 window.refreshOnboarding = function () { const c = allClients.find(x => x.id === currentClientId); if (c) renderContractualisation(c); };
 
 window.obAction = async function (action) {
@@ -946,6 +1007,13 @@ window.obAction = async function (action) {
   try {
     if (action === 'gen') { setMsg('Génération du contrat…'); const r = await cf('generateContract')({ clientId: currentClientId }); setMsg('Contrat ' + r.data.reference + ' généré (aperçu avant envoi).', 'var(--green)'); }
     else if (action === 'send') { setMsg('Envoi en signature…'); await cf('sendContractForSignature')({ clientId: currentClientId }); setMsg('Contrat envoyé en signature (e-mail en outbox en recette).', 'var(--green)'); }
+    else if (action === 'sync') {
+      setMsg('Vérification de la signature auprès de Yousign…');
+      const r = await cf('syncSignatureStatus')({ clientId: currentClientId });
+      if (r.data.applied) setMsg('Signature confirmée → archivage + activation en cours. Actualise dans un instant.', 'var(--green)');
+      else if (r.data.alreadySigned) setMsg('Contrat déjà signé.', 'var(--green)');
+      else setMsg('Pas encore signé (statut Yousign : ' + (r.data.remoteStatus || 'en cours') + ').', 'var(--amber)');
+    }
     else if (action === 'invite') { setMsg('Renvoi de l\'invitation…'); await cf('sendClientInvitation')({ clientId: currentClientId, resend: true }); setMsg('Invitation (sans mot de passe) renvoyée.', 'var(--green)'); }
     else if (action === 'billing') { setMsg('Démarrage de la facturation…'); const r = await cf('startBilling')({ clientId: currentClientId }); setMsg('Facturation démarrée · période ' + r.data.period + '.', 'var(--green)'); }
     else if (action === 'terminate') {
