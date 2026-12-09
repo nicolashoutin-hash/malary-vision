@@ -548,6 +548,18 @@ if (USE_EMULATOR) {
   } catch (e) { console.warn('[Vision] Émulateurs non branchés :', e.message); }
 }
 
+// Écritures commerciales (prospect → contrat → signature → activation → facturation
+// → résiliation) : ACTIVÉES uniquement en recette (émulateur). En PRODUCTION, le
+// module de contractualisation reste verrouillé tant que son backend (signature
+// électronique RÉELLE) n'est pas déployé et validé — aucune signature simulée
+// possible en prod, parcours sécurisé. La consultation reste pleinement disponible.
+const COMMERCIAL_WRITES = USE_EMULATOR;
+// En production, masque le déclencheur de création de prospect (contrat). Le bouton
+// « + Nouveau client » (provisioning existant, déjà validé) reste disponible.
+if (!COMMERCIAL_WRITES) {
+  try { document.querySelectorAll('[onclick*="openProspectModal"]').forEach(b => { b.style.display = 'none'; }); } catch (_) {}
+}
+
 // Raccourcis callables du parcours commercial.
 const cf = (name) => httpsCallable(visionFunctions, name);
 
@@ -925,14 +937,22 @@ function renderContractualisation(c) {
   }).join('');
 
   // Boutons d'action selon l'état courant (gating côté serveur de toute façon).
+  // En production, le module reste VERROUILLÉ (backend commercial non déployé) :
+  // aucune action d'écriture n'est exposée — consultation uniquement.
   const can = (min) => ONB_STEPS.findIndex(s => s[0] === min) <= idx;
   const btns = [];
-  if (!can('contract_generated')) btns.push(`<button class="btn btn-or" onclick="obAction('gen')">1 · Générer le contrat</button>`);
-  if (can('contract_generated') && !can('contract_sent')) btns.push(`<button class="btn btn-or" onclick="obAction('send')">2 · Envoyer en signature</button>`);
-  if (can('contract_sent') && !can('contract_signed')) { btns.push(`<span style="font-size:11px;color:var(--amber);font-family:'DM Sans',sans-serif;">En attente de signature du client…</span>`); btns.push(`<button class="btn btn-or" onclick="obAction('sync')">Vérifier la signature</button>`); }
-  if (can('activated') && !can('welcomed')) btns.push(`<button class="btn btn-or" onclick="obAction('invite')">Renvoyer l'invitation</button>`);
-  if (can('activated') && !can('billing_active')) btns.push(`<button class="btn btn-green" onclick="obAction('billing')">Démarrer la facturation</button>`);
-  if (can('activated') && !(c.termination && c.termination.status)) btns.push(`<button class="btn btn-amber" onclick="obAction('terminate')">Résilier…</button>`);
+  if (COMMERCIAL_WRITES) {
+    if (!can('contract_generated')) btns.push(`<button class="btn btn-or" onclick="obAction('gen')">1 · Générer le contrat</button>`);
+    if (can('contract_generated') && !can('contract_sent')) btns.push(`<button class="btn btn-or" onclick="obAction('send')">2 · Envoyer en signature</button>`);
+    if (can('contract_sent') && !can('contract_signed')) { btns.push(`<span style="font-size:11px;color:var(--amber);font-family:'DM Sans',sans-serif;">En attente de signature du client…</span>`); btns.push(`<button class="btn btn-or" onclick="obAction('sync')">Vérifier la signature</button>`); }
+    if (can('activated') && !can('welcomed')) btns.push(`<button class="btn btn-or" onclick="obAction('invite')">Renvoyer l'invitation</button>`);
+    if (can('activated') && !can('billing_active')) btns.push(`<button class="btn btn-green" onclick="obAction('billing')">Démarrer la facturation</button>`);
+    if (can('activated') && !(c.termination && c.termination.status)) btns.push(`<button class="btn btn-amber" onclick="obAction('terminate')">Résilier…</button>`);
+  }
+  const lockNotice = COMMERCIAL_WRITES ? '' : `
+    <div style="margin-top:12px;padding:10px 12px;border:1px solid var(--border2);border-radius:8px;background:rgba(199,160,90,0.06);font-size:11.5px;color:var(--text2);font-family:'DM Sans',sans-serif;">
+      🔒 Module de contractualisation en cours d'activation — disponible après déploiement du backend commercial (signature électronique réelle). <b>Consultation uniquement.</b>
+    </div>`;
 
   const contractInfo = ct.contractNumber ? `
     <div style="font-size:11px;font-family:'DM Mono',monospace;color:var(--text2);margin-top:8px;">
@@ -947,7 +967,7 @@ function renderContractualisation(c) {
     ${contractInfo}${termInfo}
     <div id="onb-docs" style="margin-top:10px;"></div>
     <div id="onb-invoices" style="margin-top:8px;"></div>
-    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;">${btns.join('')}</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;">${btns.join('')}</div>${lockNotice}
     <div id="onb-msg" style="margin-top:8px;font-size:11px;font-family:'DM Sans',sans-serif;color:var(--text3);"></div>`;
   loadOnboardingDetails();
   if (ct.contractNumber) loadContractDocuments();
@@ -1034,6 +1054,7 @@ window.refreshOnboarding = function () { const c = allClients.find(x => x.id ===
 window.obAction = async function (action) {
   const msg = document.getElementById('onb-msg');
   const setMsg = (t, col) => { if (msg) { msg.textContent = t; msg.style.color = col || 'var(--text3)'; } };
+  if (!COMMERCIAL_WRITES) { setMsg('Module de contractualisation indisponible en production (backend non déployé).', 'var(--amber)'); return; }
   if (!currentClientId) return;
   try {
     if (action === 'gen') { setMsg('Génération du contrat…'); const r = await cf('generateContract')({ clientId: currentClientId }); setMsg('Contrat ' + r.data.reference + ' généré (aperçu avant envoi).', 'var(--green)'); }
@@ -1057,6 +1078,7 @@ window.obAction = async function (action) {
 
 // ── Création de prospect (sans provisioning) ────────────────────────────────────
 window.openProspectModal = function () {
+  if (!COMMERCIAL_WRITES) { toast('Création de prospect indisponible en production (backend commercial non déployé).', 'var(--amber)'); return; }
   document.getElementById('prospect-result').innerHTML = '';
   ['pr-nom', 'pr-siret', 'pr-adresse', 'pr-signer-nom', 'pr-signer-fonction', 'pr-signer-email', 'pr-admin-nom', 'pr-admin-email', 'pr-custom-price', 'pr-payment'].forEach(id => { const e = document.getElementById(id); if (e) e.value = ''; });
   document.getElementById('pr-seats').value = 5;
@@ -1076,6 +1098,7 @@ window.updateProspectTarif = function () {
     : (t.label + ' · ' + t.price + '€ HT/mois');
 };
 window.createProspect = async function () {
+  if (!COMMERCIAL_WRITES) { toast('Création de prospect indisponible en production (backend commercial non déployé).', 'var(--amber)'); return; }
   const v = id => document.getElementById(id).value.trim();
   const nom = v('pr-nom'), signerNom = v('pr-signer-nom'), signerEmail = v('pr-signer-email'), adminNom = v('pr-admin-nom'), adminEmail = v('pr-admin-email');
   const seats = parseInt(document.getElementById('pr-seats').value, 10);
