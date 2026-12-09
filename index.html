@@ -410,7 +410,7 @@ import {
   onSnapshot, query, collectionGroup, where, serverTimestamp, connectFirestoreEmulator
 } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
 import {
-  getAuth, signInWithEmailAndPassword, signOut, connectAuthEmulator
+  getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged, connectAuthEmulator
 } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
 import { getFunctions, httpsCallable, connectFunctionsEmulator } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-functions.js';
 
@@ -612,9 +612,7 @@ window.doLogin = async function () {
   btn.textContent = 'Connexion…';
   try {
     await signInWithEmailAndPassword(visionAuth, email, pwd);
-    document.getElementById('login-screen').style.display = 'none';
-    document.getElementById('app').style.display = 'flex';
-    startListeners();
+    enterApp();
   } catch (e) {
     err.textContent = 'Identifiants incorrects ou compte non autorisé (droits malary_admin requis).';
     err.style.display = 'block';
@@ -627,14 +625,32 @@ window.doLogout = async function () {
   if (unsubClients) unsubClients();
   Object.values(subUnsubs).forEach(u => u());
   subUnsubs = {}; allSubsByClient = {}; subLoadState = {};
+  _appEntered = false;
   await signOut(visionAuth);
   document.getElementById('app').style.display = 'none';
   document.getElementById('login-screen').style.display = 'flex';
   document.getElementById('login-password').value = '';
 };
 
+// Entrée dans l'application (affichage + listeners), idempotente.
+let _appEntered = false;
+function enterApp() {
+  if (_appEntered) return;
+  _appEntered = true;
+  const ls = document.getElementById('login-screen'); if (ls) ls.style.display = 'none';
+  const app = document.getElementById('app'); if (app) app.style.display = 'flex';
+  startListeners();
+}
+
+// Restauration de session : la navigation entre produits recharge la page ; si un
+// administrateur est déjà authentifié (session Firebase persistée), on affiche
+// directement le tableau de bord — sans toucher aux identifiants ni au mode de
+// connexion (email + mot de passe). Aucune reconnexion manuelle entre onglets.
+onAuthStateChanged(visionAuth, (user) => { if (user) enterApp(); });
+
 // ── Listeners (malary-identite only) ────────────────────────────────────────
 function startListeners() {
+  if (unsubClients) return;   // idempotent : évite un double abonnement
   // Registre des clients. À chaque mise à jour, on (dé)abonne les sous-collections.
   unsubClients = onSnapshot(collection(visionDb, 'clients'), snap => {
     allClients = snap.docs.map(d => ({ id: d.id, ...d.data() }));
@@ -804,7 +820,7 @@ function renderList() {
         <div class="client-tier">${planLabel} · ${c.adminEmail || '—'}</div>
       </div>
       <div class="client-mrr">${caLabel}</div>
-      <div class="client-statut-pill ${status}">${status === 'active' ? 'actif' : 'suspendu'}</div>
+      <div class="client-statut-pill ${status}">${status === 'active' ? 'actif' : (status === 'prospect' ? 'prospect' : (status === 'suspended' ? 'suspendu' : status))}</div>
       <span class="arrow">›</span>
     </div>`;
   }).join('');
@@ -843,9 +859,20 @@ function renderDetail() {
   document.getElementById('d-plan-sub').textContent = sub ? subMonthlyLabel(sub) : ('Non abonné à ' + CURRENT_PRODUCT.name);
   const mqBtn = document.getElementById('modify-quota-btn');
   if (mqBtn) mqBtn.style.display = sub ? '' : 'none';
-  document.getElementById('d-statut').textContent = c.status === 'active' ? 'Actif' : 'Suspendu';
+  // Statut : libellé fidèle (prospect ≠ suspendu) + accent couleur cohérent.
+  const S = c.status || 'active';
+  const statutTxt = S === 'active' ? 'Actif' : S === 'prospect' ? 'Prospect' : S === 'suspended' ? 'Suspendu' : (S.charAt(0).toUpperCase() + S.slice(1));
+  const statutEl = document.getElementById('d-statut');
+  const statutCard = statutEl.closest('.metric-card');
   const created = c.createdAt?.toDate?.()?.toLocaleDateString('fr-FR') || '—';
-  document.getElementById('d-created-at').textContent = 'Depuis le ' + created;
+  // Résiliation programmée : clairement identifiable (statut + badge).
+  const term = (c.termination && c.termination.status) ? c.termination : null;
+  statutEl.textContent = term ? (statutTxt + ' · en résiliation') : statutTxt;
+  const statutColor = term ? 'var(--amber)' : (S === 'active' ? 'var(--green)' : S === 'prospect' ? 'var(--or)' : 'var(--amber)');
+  if (statutCard) statutCard.style.setProperty('--accent', statutColor);
+  document.getElementById('d-created-at').innerHTML = term
+    ? ('Depuis le ' + created + ' · <span style="color:var(--amber);font-weight:700;">⚠ Résiliation programmée' + (term.effectiveISO ? ' — effet le ' + term.effectiveISO + ' inclus' : '') + '</span>')
+    : ('Depuis le ' + created);
 
   // Subscriptions table — TOUS les produits réellement abonnés par ce client
   // (lecture par sous-collection, clé = produit du chemin). Jamais de produit
@@ -982,7 +1009,11 @@ async function loadOnboardingDetails() {
 
 // Consultation/téléchargement d'un document contractuel via l'endpoint de
 // streaming authentifié (jeton Firebase de l'admin ; isolation + intégrité côté serveur).
-const DOC_ENDPOINT = 'https://europe-west1-malary-identite.cloudfunctions.net/contractDocument';
+// Endpoint de streaming authentifié. En recette (émulateur), on vise la fonction
+// locale ; en production, la Cloud Function. AUCUN appel à la production en recette.
+const DOC_ENDPOINT = USE_EMULATOR
+  ? 'http://127.0.0.1:5001/malary-identite/europe-west1/contractDocument'
+  : 'https://europe-west1-malary-identite.cloudfunctions.net/contractDocument';
 window.openContractDoc = async function (type) {
   const msg = document.getElementById('onb-msg');
   const setMsg = (t, col) => { if (msg) { msg.textContent = t; msg.style.color = col || 'var(--text3)'; } };
